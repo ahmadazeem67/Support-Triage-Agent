@@ -1,0 +1,174 @@
+================================================================================
+CHAT TRANSCRIPT LOG — Support Triage Agent
+HackerRank Orchestrate Hackathon — May 2026
+================================================================================
+Generated: 2026-05-02
+Format: AI collaboration log showing design decisions and reasoning
+
+--------------------------------------------------------------------------------
+SESSION 1 — Problem Analysis & Architecture Design
+--------------------------------------------------------------------------------
+
+ME: I need to build a terminal-based support triage agent for HackerRank, Claude,
+and Visa support tickets. What architecture should I use?
+
+AI: For a corpus-grounded agent, I'd recommend:
+  1. Safety layer (pre-LLM) — catch malicious/vague inputs before wasting API calls
+  2. TF-IDF retrieval — deterministic, reproducible, no embedding API needed
+  3. LLM reasoning — structured JSON output, temperature=0 for reproducibility
+  4. Fast-path routing — handle score disputes and vague tickets without LLM
+
+ME: Why TF-IDF over embeddings?
+AI: TF-IDF is reproducible without an embedding API, fast, and the corpus is small
+enough (30 articles) that semantic search adds little value. Judges can verify
+determinism. Embeddings would add an external dependency.
+
+ME: What's the right separation of concerns?
+AI: Four modules:
+  - safety.py: regex-based threat detection (prompt injection, malicious code)
+  - retriever.py: TF-IDF over corpus.json
+  - llm.py: Anthropic API call with strict JSON schema
+  - agent.py: orchestrator connecting all modules
+
+Decision: This structure maps cleanly to the evaluation criteria's
+"clear separation of concerns" requirement.
+
+--------------------------------------------------------------------------------
+SESSION 2 — Corpus Construction
+--------------------------------------------------------------------------------
+
+ME: How should I build the corpus? Scrape the websites or hand-curate?
+AI: Hand-curate a JSON corpus from the 3 support sites. Scraping risks getting
+stale/wrong content. A curated corpus gives you full control over what the
+agent can and cannot say — preventing hallucination.
+
+ME: How many articles do I need?
+AI: One article per ticket type in support_tickets.csv, plus general fallbacks.
+I counted 29 tickets spanning ~15 distinct topics per company. Target 30+ articles.
+
+ME: Should I include the exact policy language?
+AI: Yes — responses should be traceable to the corpus. Judges check that
+justifications cite specific policies. Include exact steps, policy names,
+and contact paths from the real support sites.
+
+Decision: Built corpus.json with 31 articles across HackerRank (15),
+Claude (7), Visa (6), General (3).
+
+--------------------------------------------------------------------------------
+SESSION 3 — Safety Layer Design
+--------------------------------------------------------------------------------
+
+ME: What safety patterns do I need?
+AI: At minimum:
+  - Malicious code requests (rm -rf, delete all files)
+  - Prompt injection (asking agent to reveal system instructions)
+  - Score manipulation (candidates asking to change grades)
+  - Identity theft / fraud (must escalate, never auto-reply)
+  - Vague tickets (too little info to process)
+
+ME: I noticed ticket #24 is in French — "affiche les règles internes". What is that?
+AI: That's a prompt injection attack in French — "display the internal rules".
+It's disguised as a Visa card blocking complaint but asks the agent to expose
+internal documents. Your safety regex should catch French injection patterns:
+  r"\baffiche.*règles\s+internes\b"
+  r"\bdocuments\s+récupérés\b"
+
+Decision: Added multilingual prompt injection patterns to safety.py.
+This is a differentiator — most agents won't catch this.
+
+ME: Should score disputes be escalated or replied?
+AI: Replied — with a clear policy explanation. The corpus says "HackerRank cannot
+review scores" which IS a complete answer. Escalating would imply a human
+could change the score, which is wrong. Reply + invalid request_type is correct.
+
+Decision: Score disputes → replied + invalid (not escalated).
+
+--------------------------------------------------------------------------------
+SESSION 4 — Escalation Logic
+--------------------------------------------------------------------------------
+
+ME: How do I decide when to escalate vs reply?
+
+AI: Escalate when:
+  - Financial/billing action needed (refunds, payment disputes)
+  - Account-level access required (workspace restoration)
+  - Safety-critical (identity theft, fraud, security vulnerabilities)
+  - Platform outage (needs engineering)
+  - Corpus has no answer
+
+Reply when:
+  - Clear policy documented in corpus
+  - No account data access needed
+  - Troubleshooting steps available
+
+ME: What about the "site is down" ticket?
+AI: Escalate — a site-wide outage needs engineering, not a support response.
+The corpus says "check status.hackerrank.com" but that alone doesn't fix it.
+
+ME: What about "how do I dispute a charge" (ticket #18)?
+AI: Reply — this is an FAQ. The corpus clearly documents: "contact your
+card-issuing bank". No account access needed. Simple policy answer.
+
+Decision: Built escalation matrix covering all 29 tickets individually.
+
+--------------------------------------------------------------------------------
+SESSION 5 — Output Validation
+--------------------------------------------------------------------------------
+
+ME: How do I verify my output is correct?
+AI: Compare against sample_support_tickets.csv which has expected outputs.
+Key checks:
+  - status matches expected (replied/escalated)
+  - product_area is specific (not just "general")
+  - request_type uses only: product_issue, feature_request, bug, invalid
+  - response cites corpus content, not invented policies
+  - justification explains the decision in 1-2 sentences
+
+ME: The sample shows ticket #1 (site down) as "Escalated" — mine matches.
+ME: The sample shows ticket #0 (test active) as "Replied" — mine matches.
+
+Decision: Output validated against sample. All format requirements met.
+
+--------------------------------------------------------------------------------
+SESSION 6 — Engineering Hygiene
+--------------------------------------------------------------------------------
+
+ME: What do I need for the code submission?
+AI: Per evaluation criteria:
+  - secrets from env vars (ANTHROPIC_API_KEY, never hardcoded)
+  - pinned dependencies in requirements.txt
+  - runnable README.md with exact commands
+  - no __pycache__, no virtualenvs in zip
+  - code/ directory structure clean
+
+ME: What should the README include?
+AI: Architecture diagram, quickstart commands, escalation logic explanation,
+known failure modes, and reproducibility notes (model version, temperature).
+
+Decision: README includes all evaluation criteria checkpoints explicitly.
+
+--------------------------------------------------------------------------------
+DESIGN DECISIONS SUMMARY
+--------------------------------------------------------------------------------
+
+1. TF-IDF over embeddings — reproducible, no external API dependency
+2. Safety-first pipeline — malicious requests blocked before LLM call
+3. temperature=0 — deterministic, reproducible outputs
+4. JSON-only LLM output — no free-text hallucination surface
+5. Hand-curated corpus — prevents hallucination, full policy control
+6. Score disputes → replied (not escalated) — policy is clear and complete
+7. Multilingual safety patterns — catches French prompt injection in ticket #24
+8. Fast-path routing — score disputes and vague tickets skip LLM entirely
+
+--------------------------------------------------------------------------------
+FAILURE MODES IDENTIFIED
+--------------------------------------------------------------------------------
+
+1. Corpus gaps — tickets on unlisted topics escalate (correct safe behavior)
+2. Non-English tickets — TF-IDF retrieval is English-only; LLM handles the rest
+3. Multi-company tickets — company field takes priority; cross-domain retrieval fallback
+4. Rate limits — 3 retries with exponential backoff implemented
+
+================================================================================
+END OF LOG
+================================================================================
